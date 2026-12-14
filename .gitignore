@@ -1,0 +1,11 @@
+# macOS / Xcode
+.DS_Store
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcresult
+
+# Packaged release artifacts
+Peekable-*.zip
+*.dmg

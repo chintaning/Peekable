@@ -1,0 +1,319 @@
+import AppKit
+import PeekCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct FileTreeView: View {
+    @ObservedObject var viewModel: PeekViewModel
+    @FocusState private var isSearchFocused: Bool
+    let focusSearchTrigger: Int
+
+    var body: some View {
+        VStack(spacing: 0) {
+            searchBar
+            Divider().opacity(0.4)
+
+            if viewModel.filteredNodes.isEmpty {
+                emptyState
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 1) {
+                            ForEach(viewModel.filteredNodes) { node in
+                                TreeRowHierarchy(
+                                    node: node,
+                                    depth: 0,
+                                    viewModel: viewModel
+                                )
+                            }
+                        }
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 6)
+                    }
+                    .onChange(of: viewModel.selectedNodeID) { _, newID in
+                        if let newID {
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                proxy.scrollTo(newID, anchor: .center)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: focusSearchTrigger) { _, _ in
+            isSearchFocused = true
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            TextField("Filter files (⌘F)", text: $viewModel.searchQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused($isSearchFocused)
+
+            if !viewModel.searchQuery.isEmpty {
+                Button {
+                    viewModel.searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(0.04))
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 6) {
+            Spacer()
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.system(size: 24))
+                .foregroundStyle(.tertiary)
+            Text(viewModel.searchQuery.isEmpty ? "Folder is empty" : "No matching files")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct TreeRowHierarchy: View {
+    let node: TreeNode
+    let depth: Int
+    @ObservedObject var viewModel: PeekViewModel
+
+    private var isExpanded: Bool {
+        viewModel.expandedIDs.contains(node.id) || !viewModel.searchQuery.isEmpty
+    }
+
+    var body: some View {
+        let maxRootSize = viewModel.maxTopLevelSize
+        TreeRowView(
+            node: node,
+            depth: depth,
+            maxSiblingSize: depth == 0 ? maxRootSize : 0,
+            showSizeBar: viewModel.showSizeBars,
+            isSelected: viewModel.selectedNodeID == node.id,
+            isExpanded: isExpanded,
+            onSelect: {
+                viewModel.selectNode(node)
+            },
+            onToggleExpand: {
+                viewModel.toggleExpanded(node)
+            },
+            onDoubleClick: {
+                if node.isDirectory {
+                    viewModel.toggleExpanded(node)
+                } else {
+                    viewModel.openSelected()
+                }
+            },
+            dragProvider: {
+                makeDragItemProvider(for: node)
+            }
+        )
+        .contextMenu {
+            rowContextMenu(for: node)
+        }
+        .id(node.id)
+
+        if node.isDirectory && isExpanded {
+            ForEach(node.children) { child in
+                TreeRowHierarchy(
+                    node: child,
+                    depth: depth + 1,
+                    viewModel: viewModel
+                )
+            }
+        }
+    }
+
+    private func makeDragItemProvider(for node: TreeNode) -> NSItemProvider {
+        if let diskURL = node.url {
+            return NSItemProvider(object: diskURL as NSURL)
+        }
+
+        let provider = NSItemProvider()
+        guard let sourceURL = viewModel.sourceURL, !node.isDirectory else {
+            return provider
+        }
+
+        let typeID = node.contentType?.identifier ?? UTType.data.identifier
+        provider.suggestedName = node.name
+        provider.registerFileRepresentation(
+            forTypeIdentifier: typeID,
+            fileOptions: [],
+            visibility: .all
+        ) { completion in
+            Task {
+                do {
+                    let extractedURL = try await PeekEngine.materializeFileURL(for: node, from: sourceURL)
+                    completion(extractedURL, false, nil)
+                } catch {
+                    completion(nil, false, error)
+                }
+            }
+            return nil
+        }
+        return provider
+    }
+
+    @ViewBuilder
+    private func rowContextMenu(for node: TreeNode) -> some View {
+        let isNestedArchive = !node.isDirectory && ArchiveFormat.detect(filename: node.name) != nil
+        Button(isNestedArchive ? "Peek Inside Archive" : "Open") {
+            viewModel.selectNode(node)
+            viewModel.openSelected()
+        }
+
+        if node.url != nil {
+            Button("Reveal in Finder") {
+                viewModel.revealInFinder(node)
+            }
+        } else if !node.isDirectory {
+            Button("Extract File…") {
+                viewModel.extractSingleFile(node)
+            }
+        }
+
+        Divider()
+
+        Button("Copy Path") {
+            viewModel.selectNode(node)
+            viewModel.copySelectedToClipboard()
+        }
+
+        if node.url != nil {
+            Button("Open in Terminal") {
+                viewModel.openInTerminal(node)
+            }
+        }
+    }
+}
+
+private struct TreeRowView: View {
+    let node: TreeNode
+    let depth: Int
+    let maxSiblingSize: Int64
+    let showSizeBar: Bool
+    let isSelected: Bool
+    let isExpanded: Bool
+    let onSelect: () -> Void
+    let onToggleExpand: () -> Void
+    let onDoubleClick: () -> Void
+    let dragProvider: () -> NSItemProvider
+
+    private var sizeFraction: CGFloat {
+        guard showSizeBar, maxSiblingSize > 0 else { return 0 }
+        let s = node.displaySize
+        guard s > 0 else { return 0 }
+        return min(1.0, max(0.02, CGFloat(s) / CGFloat(maxSiblingSize)))
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if node.isDirectory {
+                Button(action: onToggleExpand) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12, height: 12)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Spacer().frame(width: 12)
+            }
+
+            Image(nsImage: iconForNode(node))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 15, height: 15)
+
+            Text(node.name)
+                .font(.system(size: 12))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(node.isHidden ? .secondary : .primary)
+
+            Spacer(minLength: 6)
+
+            if !node.isDirectory {
+                Text(ByteCountFormatter.string(fromByteCount: node.size, countStyle: .file))
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            } else if let computed = node.computedSize {
+                Text(ByteCountFormatter.string(fromByteCount: computed, countStyle: .file))
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            } else if node.hasLoadedChildren {
+                Text("\(node.children.count)")
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.leading, CGFloat(depth) * 14 + 6)
+        .padding(.trailing, 8)
+        .padding(.vertical, 4)
+        .background(
+            ZStack(alignment: .leading) {
+                if sizeFraction > 0 {
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(0.045))
+                            .frame(width: geo.size.width * sizeFraction)
+                    }
+                }
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.28) : Color.clear)
+            }
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            onSelect()
+            onDoubleClick()
+        }
+        .onTapGesture(count: 1) {
+            onSelect()
+        }
+        .onDrag {
+            dragProvider()
+        }
+    }
+
+    private func iconForNode(_ node: TreeNode) -> NSImage {
+        IconCache.shared.icon(for: node)
+    }
+}
+
+@MainActor
+private final class IconCache {
+    static let shared = IconCache()
+    private var cache: [String: NSImage] = [:]
+
+    func icon(for node: TreeNode) -> NSImage {
+        let key = node.isDirectory ? "__folder__" : (node.fileExtension.isEmpty ? "__data__" : node.fileExtension)
+        if let cached = cache[key] {
+            return cached
+        }
+        let image: NSImage
+        if node.isDirectory {
+            image = NSWorkspace.shared.icon(for: .folder)
+        } else if let utType = node.contentType {
+            image = NSWorkspace.shared.icon(for: utType)
+        } else {
+            image = NSWorkspace.shared.icon(for: .data)
+        }
+        cache[key] = image
+        return image
+    }
+}

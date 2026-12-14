@@ -1,0 +1,241 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+struct SettingsView: View {
+    @ObservedObject var settings: AppSettings
+    @State private var isRecordingHotkey = false
+    @State private var accessibilityGranted = SpacebarOverrideManager.isAccessibilityGranted
+
+    var body: some View {
+        Form {
+            Section("General") {
+                Toggle("Launch at login", isOn: $settings.launchAtLogin)
+                if let error = settings.launchAtLoginError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Toggle("Show hidden dotfiles by default (⌘⇧.)", isOn: $settings.showHiddenByDefault)
+                Toggle("Show relative size bars in tree", isOn: $settings.showSizeBars)
+            }
+
+            Section("Finder Integration") {
+                Toggle("Override Spacebar in Finder", isOn: $settings.overrideSpacebarInFinder)
+                Toggle("Live Finder selection sync", isOn: $settings.liveFinderSync)
+
+                if (settings.overrideSpacebarInFinder || settings.liveFinderSync) && !accessibilityGranted {
+                    HStack {
+                        Text("Accessibility permission required")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Grant Access…") {
+                            SpacebarOverrideManager.promptForAccessibility()
+                        }
+                        .controlSize(.small)
+                    }
+                } else {
+                    Text("Spacebar opens Peekable for folders & archives while passing regular files through to Quick Look.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("Global Hotkey") {
+                HStack {
+                    Text("Peek Finder Selection")
+                    Spacer()
+
+                    HotkeyRecorderButton(
+                        displayString: settings.hotkeyDisplayString,
+                        isRecording: $isRecordingHotkey,
+                        onRecord: { keyCode, modifiers in
+                            settings.setHotkey(keyCode: keyCode, modifiers: modifiers)
+                        },
+                        onRecordingChanged: { recording in
+                            settings.onRecordingStateChanged?(recording)
+                        }
+                    )
+                    .frame(width: 140, height: 24)
+
+                    Button("Reset") {
+                        isRecordingHotkey = false
+                        settings.onRecordingStateChanged?(false)
+                        settings.setHotkey(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                }
+                Text("Click the shortcut field, then press a modifier + key (e.g. ⌥ Space or ⌘⇧P).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 440, height: 380)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshAccessibilityStatus()
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                refreshAccessibilityStatus()
+            }
+        }
+        .onDisappear {
+            if isRecordingHotkey {
+                isRecordingHotkey = false
+                settings.onRecordingStateChanged?(false)
+            }
+        }
+    }
+
+    private func refreshAccessibilityStatus() {
+        let granted = SpacebarOverrideManager.isAccessibilityGranted
+        if granted != accessibilityGranted {
+            accessibilityGranted = granted
+            if granted && settings.overrideSpacebarInFinder {
+                settings.onSpacebarOverrideChanged?(true)
+            }
+        }
+    }
+}
+
+private struct HotkeyRecorderButton: NSViewRepresentable {
+    let displayString: String
+    @Binding var isRecording: Bool
+    let onRecord: (UInt32, UInt32) -> Void
+    let onRecordingChanged: (Bool) -> Void
+
+    func makeNSView(context: Context) -> HotkeyCaptureNSView {
+        let view = HotkeyCaptureNSView()
+        view.onRecord = { keyCode, modifiers in
+            onRecord(keyCode, modifiers)
+        }
+        view.onRecordingChanged = { recording in
+            DispatchQueue.main.async {
+                if self.isRecording != recording {
+                    self.isRecording = recording
+                }
+                self.onRecordingChanged(recording)
+            }
+        }
+        view.updateDisplay(displayString, isRecording: isRecording)
+        return view
+    }
+
+    func updateNSView(_ nsView: HotkeyCaptureNSView, context: Context) {
+        nsView.updateDisplay(displayString, isRecording: isRecording)
+        if !isRecording && nsView.isRecording {
+            nsView.stopRecording()
+        }
+    }
+}
+
+private final class HotkeyCaptureNSView: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private(set) var isRecording = false
+
+    var onRecord: ((UInt32, UInt32) -> Void)?
+    var onRecordingChanged: ((Bool) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.borderWidth = 1
+
+        label.alignment = .center
+        label.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    func updateDisplay(_ text: String, isRecording: Bool) {
+        if self.isRecording {
+            label.stringValue = "Type shortcut…"
+            label.textColor = .controlAccentColor
+            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
+            layer?.borderColor = NSColor.controlAccentColor.cgColor
+        } else {
+            label.stringValue = text
+            label.textColor = .labelColor
+            layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if isRecording {
+            stopRecording()
+        } else {
+            startRecording()
+        }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if isRecording {
+            stopRecording()
+        }
+        return super.resignFirstResponder()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isRecording else { return super.performKeyEquivalent(with: event) }
+        return handleCapturedKeyEvent(event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard isRecording else {
+            super.keyDown(with: event)
+            return
+        }
+        _ = handleCapturedKeyEvent(event)
+    }
+
+    private func startRecording() {
+        isRecording = true
+        window?.makeFirstResponder(self)
+        updateDisplay(label.stringValue, isRecording: true)
+        onRecordingChanged?(true)
+    }
+
+    func stopRecording() {
+        guard isRecording else { return }
+        isRecording = false
+        updateDisplay(label.stringValue, isRecording: false)
+        onRecordingChanged?(false)
+    }
+
+    private func handleCapturedKeyEvent(_ event: NSEvent) -> Bool {
+        let mods = HotkeyManager.carbonModifiers(from: event.modifierFlags)
+        if event.keyCode == UInt16(kVK_Escape) && mods == 0 {
+            stopRecording()
+            return true
+        }
+        // Require at least one modifier key (⌘, ⌥, ⌃, or ⇧)
+        guard mods != 0 else {
+            NSSound.beep()
+            return true
+        }
+        isRecording = false
+        onRecord?(UInt32(event.keyCode), mods)
+        onRecordingChanged?(false)
+        return true
+    }
+}

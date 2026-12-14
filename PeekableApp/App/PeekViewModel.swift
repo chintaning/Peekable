@@ -1,0 +1,480 @@
+import AppKit
+import Combine
+import PeekCore
+import SwiftUI
+
+@MainActor
+final class PeekViewModel: ObservableObject {
+    @Published var sourceURL: URL?
+    @Published var rootNode: TreeNode?
+    @Published var summary: PeekSummary?
+    @Published var filteredNodes: [TreeNode] = []
+    @Published var selectedNodeID: String?
+    @Published var expandedIDs: Set<String> = []
+    @Published var searchQuery: String = "" {
+        didSet { handleSearchQueryChanged() }
+    }
+    @Published var showHidden: Bool = false {
+        didSet { recomputeFiltered() }
+    }
+    @Published var sortOrder: PeekSortOrder = .name {
+        didSet { applySortAndFilter() }
+    }
+    @Published var showSizeBars: Bool = true
+    @Published var isLoading: Bool = false
+    @Published var errorMessage: String?
+    @Published var isPinned: Bool = false
+    @Published var isExtractingAll: Bool = false
+    @Published var statusToast: String?
+    @Published var finderPermissionDenied: Bool = false
+    @Published var navigationStack: [URL] = []
+
+    private var loadTask: Task<Void, Never>?
+    private var sizeTask: Task<Void, Never>?
+    private var searchTask: Task<Void, Never>?
+    private var nodeLookup: [String: TreeNode] = [:]
+
+    var canGoBack: Bool {
+        !navigationStack.isEmpty
+    }
+
+    var maxTopLevelSize: Int64 {
+        filteredNodes.map(\.displaySize).max() ?? 0
+    }
+
+    func syncDefaults(from settings: AppSettings) {
+        showHidden = settings.showHiddenByDefault
+        showSizeBars = settings.showSizeBars
+    }
+
+    func cancelBackgroundWork() {
+        loadTask?.cancel()
+        sizeTask?.cancel()
+        searchTask?.cancel()
+    }
+
+    func load(url: URL, clearHistory: Bool = true) {
+        cancelBackgroundWork()
+        if clearHistory {
+            navigationStack.removeAll()
+        }
+
+        finderPermissionDenied = false
+        sourceURL = url
+        isLoading = true
+        errorMessage = nil
+        statusToast = nil
+        searchQuery = ""
+        expandedIDs = []
+        selectedNodeID = nil
+
+        loadTask = Task {
+            do {
+                let result = try await PeekEngine.load(url: url)
+                guard !Task.isCancelled else { return }
+
+                var loadedRoot = result.root
+                loadedRoot.sortRecursively(by: self.sortOrder)
+                self.rootNode = loadedRoot
+                self.summary = result.summary
+                self.nodeLookup = Self.buildLookup(from: loadedRoot)
+                self.recomputeFiltered()
+                self.isLoading = false
+
+                if let first = self.filteredNodes.first {
+                    self.selectNode(first)
+                }
+
+                if case .folder = result.summary.kind {
+                    self.startBackgroundSizeCalculation(for: loadedRoot)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.rootNode = nil
+                self.summary = nil
+                self.filteredNodes = []
+                self.isLoading = false
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func goBack() {
+        guard let previous = navigationStack.popLast() else { return }
+        load(url: previous, clearHistory: false)
+    }
+
+    func showDropzone(permissionDenied: Bool = false) {
+        cancelBackgroundWork()
+        navigationStack.removeAll()
+        sourceURL = nil
+        rootNode = nil
+        summary = nil
+        filteredNodes = []
+        selectedNodeID = nil
+        errorMessage = nil
+        isLoading = false
+        finderPermissionDenied = permissionDenied
+    }
+
+    func selectNode(_ node: TreeNode?) {
+        selectedNodeID = node?.id
+    }
+
+    var selectedNode: TreeNode? {
+        guard let id = selectedNodeID else { return nil }
+        return nodeLookup[id]
+    }
+
+    /// Flattened list of currently visible nodes in tree order for keyboard navigation.
+    func visibleFlattenedNodes() -> [TreeNode] {
+        var result: [TreeNode] = []
+        func walk(_ nodes: [TreeNode]) {
+            for node in nodes {
+                result.append(node)
+                if node.isDirectory && (expandedIDs.contains(node.id) || !searchQuery.isEmpty) {
+                    walk(node.children)
+                }
+            }
+        }
+        walk(filteredNodes)
+        return result
+    }
+
+    func moveSelection(delta: Int) {
+        let visible = visibleFlattenedNodes()
+        guard !visible.isEmpty else { return }
+        guard let currentID = selectedNodeID,
+              let idx = visible.firstIndex(where: { $0.id == currentID }) else {
+            selectNode(visible.first)
+            return
+        }
+        let nextIdx = max(0, min(visible.count - 1, idx + delta))
+        selectNode(visible[nextIdx])
+    }
+
+    func expandOrCollapseSelected(expand: Bool) {
+        guard let node = selectedNode else { return }
+        if node.isDirectory {
+            if expand {
+                expandNode(node)
+            } else {
+                expandedIDs.remove(node.id)
+            }
+        } else if expand && ArchiveFormat.detect(filename: node.name) != nil {
+            openNestedArchive(node)
+        }
+    }
+
+    func toggleExpanded(_ node: TreeNode) {
+        guard node.isDirectory else { return }
+        if expandedIDs.contains(node.id) {
+            expandedIDs.remove(node.id)
+        } else {
+            expandNode(node)
+        }
+    }
+
+    private func expandNode(_ node: TreeNode) {
+        expandedIDs.insert(node.id)
+        guard !node.hasLoadedChildren, let dirURL = node.url else { return }
+
+        let targetID = node.id
+        let relPath = node.relativePath
+        Task {
+            guard let children = try? await FolderReader.loadDirectChildren(of: dirURL, basePath: relPath) else {
+                return
+            }
+            guard var root = self.rootNode else { return }
+            if Self.setChildren(children, forNodeID: targetID, in: &root) {
+                root.sortRecursively(by: self.sortOrder)
+                self.rootNode = root
+                self.nodeLookup = Self.buildLookup(from: root)
+                self.recomputeFiltered()
+            }
+        }
+    }
+
+    func openRootSource() {
+        guard let sourceURL else { return }
+        if case .folder = summary?.kind {
+            NSWorkspace.shared.activateFileViewerSelecting([sourceURL])
+        } else {
+            NSWorkspace.shared.open(sourceURL)
+        }
+    }
+
+    func openSelected() {
+        guard let node = selectedNode, let sourceURL else {
+            openRootSource()
+            return
+        }
+
+        // If it's a nested archive inside the current folder or archive, peek into it!
+        if !node.isDirectory && ArchiveFormat.detect(filename: node.name) != nil {
+            openNestedArchive(node)
+            return
+        }
+
+        if let diskURL = node.url {
+            if node.isDirectory {
+                NSWorkspace.shared.activateFileViewerSelecting([diskURL])
+            } else {
+                NSWorkspace.shared.open(diskURL)
+            }
+            return
+        }
+
+        guard !node.isDirectory else { return }
+        Task {
+            do {
+                let tempURL = try await PeekEngine.materializeFileURL(for: node, from: sourceURL)
+                NSWorkspace.shared.open(tempURL)
+            } catch {
+                showToast("Could not open \(node.name): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func openNestedArchive(_ node: TreeNode) {
+        guard let currentSource = sourceURL else { return }
+        if let diskURL = node.url {
+            navigationStack.append(currentSource)
+            load(url: diskURL, clearHistory: false)
+            return
+        }
+
+        isLoading = true
+        Task {
+            do {
+                let tempURL = try await PeekEngine.materializeFileURL(for: node, from: currentSource)
+                self.navigationStack.append(currentSource)
+                self.load(url: tempURL, clearHistory: false)
+            } catch {
+                self.isLoading = false
+                self.showToast("Could not peek \(node.name): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func revealInFinder(_ node: TreeNode? = nil) {
+        if let diskURL = node?.url {
+            NSWorkspace.shared.activateFileViewerSelecting([diskURL])
+        } else if let sourceURL {
+            NSWorkspace.shared.activateFileViewerSelecting([sourceURL])
+        }
+    }
+
+    func openInTerminal(_ node: TreeNode? = nil) {
+        let targetDir: URL?
+        if let node, node.isDirectory, let url = node.url {
+            targetDir = url
+        } else if let node, let url = node.url {
+            targetDir = url.deletingLastPathComponent()
+        } else if let sourceURL {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDir), isDir.boolValue {
+                targetDir = sourceURL
+            } else {
+                targetDir = sourceURL.deletingLastPathComponent()
+            }
+        } else {
+            targetDir = nil
+        }
+
+        guard let targetDir,
+              let terminalURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        NSWorkspace.shared.open([targetDir], withApplicationAt: terminalURL, configuration: config)
+    }
+
+    func extractSingleFile(_ node: TreeNode) {
+        guard let sourceURL, !node.isDirectory else { return }
+        let savePanel = NSSavePanel()
+        savePanel.nameFieldStringValue = node.name
+        if savePanel.runModal() == .OK, let destURL = savePanel.url {
+            Task {
+                do {
+                    let data = try await PeekEngine.extractData(for: node, from: sourceURL)
+                    try data.write(to: destURL, options: .atomic)
+                    self.showToast("Saved \(destURL.lastPathComponent)")
+                } catch {
+                    self.showToast("Save failed: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func copySelectedToClipboard() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+
+        if let node = selectedNode {
+            if let diskURL = node.url {
+                pasteboard.writeObjects([diskURL as NSURL])
+                pasteboard.setString(diskURL.path, forType: .string)
+                showToast("Copied path: \(node.name)")
+            } else {
+                pasteboard.setString(node.relativePath, forType: .string)
+                showToast("Copied archive path: \(node.relativePath)")
+            }
+        } else if let sourceURL {
+            pasteboard.writeObjects([sourceURL as NSURL])
+            pasteboard.setString(sourceURL.path, forType: .string)
+            showToast("Copied path")
+        }
+    }
+
+    func extractAllArchive() {
+        guard let sourceURL, case .archive = summary?.kind, !isExtractingAll else { return }
+        isExtractingAll = true
+        Task {
+            do {
+                let destFolder = try await PeekEngine.extractAll(archiveURL: sourceURL)
+                self.isExtractingAll = false
+                self.showToast("Extracted to \(destFolder.lastPathComponent)")
+                NSWorkspace.shared.activateFileViewerSelecting([destFolder])
+            } catch {
+                self.isExtractingAll = false
+                self.showToast("Extract failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func showToast(_ message: String) {
+        statusToast = message
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            if self.statusToast == message {
+                self.statusToast = nil
+            }
+        }
+    }
+
+    // MARK: - Filtering, Sorting & Background Tasks
+
+    private func applySortAndFilter() {
+        guard var root = rootNode else { return }
+        root.sortRecursively(by: sortOrder)
+        rootNode = root
+        recomputeFiltered()
+    }
+
+    private func handleSearchQueryChanged() {
+        searchTask?.cancel()
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // If searching inside a lazy folder, merge deep search results asynchronously
+        if !trimmed.isEmpty, case .folder = summary?.kind, let folderURL = sourceURL {
+            recomputeFiltered()
+            let includeHidden = showHidden
+            searchTask = Task {
+                try? await Task.sleep(for: .milliseconds(140))
+                guard !Task.isCancelled else { return }
+                let deepMatches = await FolderReader.searchDeep(
+                    in: folderURL,
+                    query: trimmed,
+                    showHidden: includeHidden
+                )
+                guard !Task.isCancelled else { return }
+                var lookup = self.nodeLookup
+                for item in deepMatches {
+                    lookup[item.id] = item
+                }
+                self.nodeLookup = lookup
+                self.filteredNodes = deepMatches
+            }
+        } else {
+            recomputeFiltered()
+        }
+    }
+
+    private func recomputeFiltered() {
+        guard let rootNode else {
+            filteredNodes = []
+            return
+        }
+        filteredNodes = rootNode.filtered(query: searchQuery, showHidden: showHidden)
+    }
+
+    private func startBackgroundSizeCalculation(for root: TreeNode) {
+        sizeTask?.cancel()
+        let topDirs = root.children.filter { $0.isDirectory && $0.url != nil }
+        guard !topDirs.isEmpty else { return }
+
+        sizeTask = Task {
+            var runningTotal: Int64 = root.children.filter { !$0.isDirectory }.reduce(0) { $0 + $1.size }
+            for dir in topDirs {
+                if Task.isCancelled { return }
+                guard let dirURL = dir.url else { continue }
+                let size = await FolderReader.computeDirectorySize(url: dirURL)
+                if Task.isCancelled { return }
+                runningTotal += size
+
+                if var currentRoot = self.rootNode,
+                   Self.setComputedSize(size, forNodeID: dir.id, in: &currentRoot) {
+                    if self.sortOrder == .size {
+                        currentRoot.sortRecursively(by: .size)
+                    }
+                    self.rootNode = currentRoot
+                    self.nodeLookup[dir.id]?.computedSize = size
+                    if self.searchQuery.isEmpty {
+                        self.recomputeFiltered()
+                    }
+                    if let s = self.summary {
+                        self.summary = PeekSummary(
+                            kind: s.kind,
+                            title: s.title,
+                            sourceURL: s.sourceURL,
+                            itemCount: s.itemCount,
+                            totalSize: runningTotal,
+                            compressedSize: s.compressedSize
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private static func setComputedSize(_ size: Int64, forNodeID id: String, in node: inout TreeNode) -> Bool {
+        if node.id == id {
+            node.computedSize = size
+            return true
+        }
+        for i in node.children.indices {
+            if node.children[i].id == id {
+                node.children[i].computedSize = size
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func setChildren(_ children: [TreeNode], forNodeID id: String, in node: inout TreeNode) -> Bool {
+        if node.id == id {
+            node.children = children
+            node.hasLoadedChildren = true
+            return true
+        }
+        for i in node.children.indices {
+            if setChildren(children, forNodeID: id, in: &node.children[i]) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func buildLookup(from root: TreeNode) -> [String: TreeNode] {
+        var map: [String: TreeNode] = [:]
+        func walk(_ node: TreeNode) {
+            map[node.id] = node
+            for child in node.children {
+                walk(child)
+            }
+        }
+        walk(root)
+        return map
+    }
+}
