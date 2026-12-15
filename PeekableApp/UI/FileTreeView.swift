@@ -11,24 +11,26 @@ struct FileTreeView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchBar
-            Divider().opacity(0.4)
+            Divider().opacity(0.25)
+            columnHeader
+            Divider().opacity(0.25)
 
             if viewModel.filteredNodes.isEmpty {
                 emptyState
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 1) {
-                            ForEach(viewModel.filteredNodes) { node in
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(viewModel.filteredNodes.enumerated()), id: \.element.id) { index, node in
                                 TreeRowHierarchy(
                                     node: node,
                                     depth: 0,
+                                    rowIndex: index,
                                     viewModel: viewModel
                                 )
                             }
                         }
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
                     }
                     .onChange(of: viewModel.selectedNodeID) { _, newID in
                         if let newID {
@@ -43,6 +45,22 @@ struct FileTreeView: View {
         .onChange(of: focusSearchTrigger) { _, _ in
             isSearchFocused = true
         }
+    }
+
+    private var columnHeader: some View {
+        HStack(spacing: 8) {
+            Text("Name")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Date Modified")
+                .frame(width: 130, alignment: .leading)
+            Text("Size")
+                .frame(width: 72, alignment: .trailing)
+        }
+        .font(.system(size: 10.5, weight: .medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+        .background(Color.white.opacity(0.03))
     }
 
     private var searchBar: some View {
@@ -90,6 +108,7 @@ struct FileTreeView: View {
 private struct TreeRowHierarchy: View {
     let node: TreeNode
     let depth: Int
+    let rowIndex: Int
     @ObservedObject var viewModel: PeekViewModel
 
     private var isExpanded: Bool {
@@ -101,6 +120,7 @@ private struct TreeRowHierarchy: View {
         TreeRowView(
             node: node,
             depth: depth,
+            isAlternateRow: rowIndex % 2 == 1,
             maxSiblingSize: depth == 0 ? maxRootSize : 0,
             showSizeBar: viewModel.showSizeBars,
             isSelected: viewModel.selectedNodeID == node.id,
@@ -128,10 +148,11 @@ private struct TreeRowHierarchy: View {
         .id(node.id)
 
         if node.isDirectory && isExpanded {
-            ForEach(node.children) { child in
+            ForEach(Array(node.children.enumerated()), id: \.element.id) { idx, child in
                 TreeRowHierarchy(
                     node: child,
                     depth: depth + 1,
+                    rowIndex: rowIndex + idx + 1,
                     viewModel: viewModel
                 )
             }
@@ -204,6 +225,7 @@ private struct TreeRowHierarchy: View {
 private struct TreeRowView: View {
     let node: TreeNode
     let depth: Int
+    let isAlternateRow: Bool
     let maxSiblingSize: Int64
     let showSizeBar: Bool
     let isSelected: Bool
@@ -221,69 +243,86 @@ private struct TreeRowView: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
-            if node.isDirectory {
-                Button(action: onToggleExpand) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 12, height: 12)
+        HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                if node.isDirectory {
+                    Button(action: onToggleExpand) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.9)) : AnyShapeStyle(.secondary))
+                            .frame(width: 12, height: 12)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Spacer().frame(width: 12)
                 }
-                .buttonStyle(.plain)
-            } else {
-                Spacer().frame(width: 12)
+
+                Image(nsImage: iconForNode(node))
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 16, height: 16)
+
+                Text(node.name)
+                    .font(.system(size: 12.5))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(
+                        isSelected
+                        ? AnyShapeStyle(.white)
+                        : (node.isHidden ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                    )
             }
+            .padding(.leading, CGFloat(depth) * 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Image(nsImage: iconForNode(node))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 15, height: 15)
-
-            Text(node.name)
-                .font(.system(size: 12))
+            Text(formattedDate(node.modifiedDate))
+                .font(.system(size: 11))
+                .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
                 .lineLimit(1)
-                .truncationMode(.middle)
-                .foregroundStyle(node.isHidden ? .secondary : .primary)
+                .frame(width: 130, alignment: .leading)
 
-            Spacer(minLength: 6)
-
-            if !node.isDirectory {
-                Text(ByteCountFormatter.string(fromByteCount: node.size, countStyle: .file))
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            } else if let computed = node.computedSize {
-                Text(ByteCountFormatter.string(fromByteCount: computed, countStyle: .file))
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(.tertiary)
-            } else if node.hasLoadedChildren {
-                Text("\(node.children.count)")
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(.tertiary)
+            Group {
+                if !node.isDirectory {
+                    Text(ByteCountFormatter.string(fromByteCount: node.size, countStyle: .file))
+                } else if let computed = node.computedSize {
+                    Text(ByteCountFormatter.string(fromByteCount: computed, countStyle: .file))
+                } else if node.hasLoadedChildren {
+                    Text("\(node.children.count) items")
+                } else {
+                    Text("--")
+                }
             }
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.9)) : AnyShapeStyle(.secondary))
+            .frame(width: 72, alignment: .trailing)
         }
-        .padding(.leading, CGFloat(depth) * 14 + 6)
-        .padding(.trailing, 8)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 5)
         .background(
             ZStack(alignment: .leading) {
-                if sizeFraction > 0 {
+                if isAlternateRow && !isSelected {
+                    Color.white.opacity(0.025)
+                }
+                if sizeFraction > 0 && !isSelected {
                     GeometryReader { geo in
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.primary.opacity(0.045))
+                        Color.white.opacity(0.045)
                             .frame(width: geo.size.width * sizeFraction)
                     }
                 }
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.28) : Color.clear)
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color(nsColor: .selectedContentBackgroundColor))
+                        .padding(.horizontal, 4)
+                }
             }
         )
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
+        .onTapGesture {
+            let isDoubleClick = (NSApp.currentEvent?.clickCount ?? 1) >= 2
             onSelect()
-            onDoubleClick()
-        }
-        .onTapGesture(count: 1) {
-            onSelect()
+            if isDoubleClick {
+                onDoubleClick()
+            }
         }
         .onDrag {
             dragProvider()
@@ -292,6 +331,11 @@ private struct TreeRowView: View {
 
     private func iconForNode(_ node: TreeNode) -> NSImage {
         IconCache.shared.icon(for: node)
+    }
+
+    private func formattedDate(_ date: Date?) -> String {
+        guard let date else { return "--" }
+        return date.formatted(date: .abbreviated, time: .shortened)
     }
 }
 

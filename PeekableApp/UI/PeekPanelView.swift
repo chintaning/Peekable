@@ -13,21 +13,35 @@ struct PeekPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider().opacity(0.4)
 
-            if viewModel.isLoading {
-                loadingState
-            } else if let error = viewModel.errorMessage {
-                errorState(error)
-            } else if viewModel.sourceURL == nil {
-                dropzoneState
-            } else {
-                FileTreeView(
-                    viewModel: viewModel,
-                    focusSearchTrigger: focusSearchTrigger
-                )
+            Group {
+                if viewModel.isLoading {
+                    loadingState
+                } else if let error = viewModel.errorMessage {
+                    errorState(error)
+                } else if viewModel.sourceURL == nil {
+                    dropzoneState
+                } else {
+                    FileTreeView(
+                        viewModel: viewModel,
+                        focusSearchTrigger: focusSearchTrigger
+                    )
+                }
             }
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.black.opacity(0.32))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .preferredColorScheme(.dark)
         .overlay(alignment: .bottom) {
             if let toast = viewModel.statusToast {
                 Text(toast)
@@ -194,8 +208,9 @@ struct PeekPanelView: View {
                 .help("Open selected item (Return)")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
     }
 
     // MARK: - States

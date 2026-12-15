@@ -12,7 +12,7 @@ final class PeekPanel: NSPanel {
 
     init<Content: View>(rootView: Content) {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 400),
             styleMask: [.nonactivatingPanel, .titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -21,13 +21,14 @@ final class PeekPanel: NSPanel {
         isFloatingPanel = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        appearance = NSAppearance(named: .darkAqua)
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isMovableByWindowBackground = true
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
-        minSize = NSSize(width: 380, height: 340)
+        minSize = NSSize(width: 560, height: 320)
         animationBehavior = .utilityWindow
 
         standardWindowButton(.closeButton)?.isHidden = true
@@ -35,12 +36,15 @@ final class PeekPanel: NSPanel {
         standardWindowButton(.zoomButton)?.isHidden = true
 
         let visualEffect = NSVisualEffectView()
+        visualEffect.appearance = NSAppearance(named: .darkAqua)
         visualEffect.material = .hudWindow
         visualEffect.blendingMode = .behindWindow
         visualEffect.state = .active
         visualEffect.wantsLayer = true
-        visualEffect.layer?.cornerRadius = 14
+        visualEffect.layer?.cornerRadius = 16
         visualEffect.layer?.masksToBounds = true
+        visualEffect.layer?.borderWidth = 1
+        visualEffect.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
 
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.translatesAutoresizingMaskIntoConstraints = false
@@ -63,38 +67,40 @@ final class PeekPanel: NSPanel {
         onEscapePressed?()
     }
 
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { // Esc
-            onEscapePressed?()
-            return
-        }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown {
+            if event.keyCode == 53 { // Esc
+                onEscapePressed?()
+                return
+            }
 
-        // Let the search TextField handle typing, Return, and cursor left/right when focused.
-        let isEditingText = firstResponder is NSTextView
-        let mods = event.modifierFlags.intersection([.command, .option, .control])
+            // Let the search TextField handle typing and cursor left/right when focused.
+            let isEditingText = firstResponder is NSTextView
+            let mods = event.modifierFlags.intersection([.command, .option, .control])
 
-        if mods.isEmpty {
-            switch event.keyCode {
-            case 126: // Up Arrow
-                onArrowUp?()
-                return
-            case 125: // Down Arrow
-                onArrowDown?()
-                return
-            case 123 where !isEditingText: // Left Arrow
-                onArrowLeft?()
-                return
-            case 124 where !isEditingText: // Right Arrow
-                onArrowRight?()
-                return
-            case 36: // Return
-                onReturnPressed?()
-                return
-            default:
-                break
+            if mods.isEmpty {
+                switch event.keyCode {
+                case 126: // Up Arrow
+                    onArrowUp?()
+                    return
+                case 125: // Down Arrow
+                    onArrowDown?()
+                    return
+                case 123 where !isEditingText: // Left Arrow
+                    onArrowLeft?()
+                    return
+                case 124 where !isEditingText: // Right Arrow
+                    onArrowRight?()
+                    return
+                case 36: // Return
+                    onReturnPressed?()
+                    return
+                default:
+                    break
+                }
             }
         }
 
-        super.keyDown(with: event)
+        super.sendEvent(event)
     }
 }

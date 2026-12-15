@@ -181,15 +181,21 @@ final class PeekViewModel: ObservableObject {
 
         let targetID = node.id
         let relPath = node.relativePath
+        let order = sortOrder
         Task {
-            guard let children = try? await FolderReader.loadDirectChildren(of: dirURL, basePath: relPath) else {
+            guard let rawChildren = try? await FolderReader.loadDirectChildren(of: dirURL, basePath: relPath) else {
                 return
             }
+            var dummy = TreeNode(id: targetID, name: "", relativePath: relPath, isDirectory: true, isHidden: false, size: 0, children: rawChildren)
+            dummy.sortRecursively(by: order)
+            let sortedChildren = dummy.children
+
             guard var root = self.rootNode else { return }
-            if Self.setChildren(children, forNodeID: targetID, in: &root) {
-                root.sortRecursively(by: self.sortOrder)
+            if Self.setChildren(sortedChildren, forNodeID: targetID, in: &root) {
                 self.rootNode = root
-                self.nodeLookup = Self.buildLookup(from: root)
+                for child in sortedChildren {
+                    self.nodeLookup[child.id] = child
+                }
                 self.recomputeFiltered()
             }
         }
@@ -406,7 +412,8 @@ final class PeekViewModel: ObservableObject {
 
         sizeTask = Task {
             var runningTotal: Int64 = root.children.filter { !$0.isDirectory }.reduce(0) { $0 + $1.size }
-            for dir in topDirs {
+            var pendingUpdates = 0
+            for (index, dir) in topDirs.enumerated() {
                 if Task.isCancelled { return }
                 guard let dirURL = dir.url else { continue }
                 let size = await FolderReader.computeDirectorySize(url: dirURL)
@@ -415,23 +422,30 @@ final class PeekViewModel: ObservableObject {
 
                 if var currentRoot = self.rootNode,
                    Self.setComputedSize(size, forNodeID: dir.id, in: &currentRoot) {
-                    if self.sortOrder == .size {
-                        currentRoot.sortRecursively(by: .size)
-                    }
                     self.rootNode = currentRoot
                     self.nodeLookup[dir.id]?.computedSize = size
-                    if self.searchQuery.isEmpty {
-                        self.recomputeFiltered()
-                    }
-                    if let s = self.summary {
-                        self.summary = PeekSummary(
-                            kind: s.kind,
-                            title: s.title,
-                            sourceURL: s.sourceURL,
-                            itemCount: s.itemCount,
-                            totalSize: runningTotal,
-                            compressedSize: s.compressedSize
-                        )
+                    pendingUpdates += 1
+
+                    let isLast = (index == topDirs.count - 1)
+                    if pendingUpdates >= 5 || isLast {
+                        pendingUpdates = 0
+                        if self.sortOrder == .size {
+                            currentRoot.sortRecursively(by: .size)
+                            self.rootNode = currentRoot
+                        }
+                        if self.searchQuery.isEmpty {
+                            self.recomputeFiltered()
+                        }
+                        if let s = self.summary {
+                            self.summary = PeekSummary(
+                                kind: s.kind,
+                                title: s.title,
+                                sourceURL: s.sourceURL,
+                                itemCount: s.itemCount,
+                                totalSize: runningTotal,
+                                compressedSize: s.compressedSize
+                            )
+                        }
                     }
                 }
             }

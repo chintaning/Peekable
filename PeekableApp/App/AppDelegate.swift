@@ -46,11 +46,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func setupMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "eye", accessibilityDescription: "Peekable")
-            button.image?.isTemplate = true
+            button.image = Self.makeMenuBarIcon()
+            button.image?.accessibilityDescription = "Peekable"
         }
         item.menu = buildStatusMenu()
         self.statusItem = item
+    }
+
+    private static func makeMenuBarIcon() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            NSColor.black.setStroke()
+
+            let circleCenter = NSPoint(x: 9, y: 7.2)
+            let circleRadius: CGFloat = 3.3
+            let circleRect = NSRect(
+                x: circleCenter.x - circleRadius,
+                y: circleCenter.y - circleRadius,
+                width: circleRadius * 2,
+                height: circleRadius * 2
+            )
+            let circle = NSBezierPath(ovalIn: circleRect)
+            circle.lineWidth = 1.65
+            circle.stroke()
+
+            let arc = NSBezierPath()
+            arc.lineWidth = 1.75
+            arc.lineCapStyle = .round
+            arc.appendArc(
+                withCenter: NSPoint(x: 9, y: 7.2),
+                radius: 6.3,
+                startAngle: 15,
+                endAngle: 165,
+                clockwise: false
+            )
+            arc.stroke()
+
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     private func buildStatusMenu() -> NSMenu {
