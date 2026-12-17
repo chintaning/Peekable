@@ -123,10 +123,11 @@ private struct TreeRowHierarchy: View {
             isAlternateRow: rowIndex % 2 == 1,
             maxSiblingSize: depth == 0 ? maxRootSize : 0,
             showSizeBar: viewModel.showSizeBars,
-            isSelected: viewModel.selectedNodeID == node.id,
+            isSelected: viewModel.selectedNodeIDs.contains(node.id),
             isExpanded: isExpanded,
             onSelect: {
-                viewModel.selectNode(node)
+                let mods = NSApp.currentEvent?.modifierFlags ?? []
+                viewModel.handleRowClick(node, modifiers: mods)
             },
             onToggleExpand: {
                 viewModel.toggleExpanded(node)
@@ -191,26 +192,39 @@ private struct TreeRowHierarchy: View {
 
     @ViewBuilder
     private func rowContextMenu(for node: TreeNode) -> some View {
-        let isNestedArchive = !node.isDirectory && ArchiveFormat.detect(filename: node.name) != nil
-        Button(isNestedArchive ? "Peek Inside Archive" : "Open") {
-            viewModel.selectNode(node)
+        let isPartOfMulti = viewModel.selectedNodeIDs.contains(node.id) && viewModel.selectedNodeIDs.count > 1
+        let count = isPartOfMulti ? viewModel.selectedNodeIDs.count : 1
+        let isNestedArchive = !isPartOfMulti && !node.isDirectory && ArchiveFormat.detect(filename: node.name) != nil
+
+        Button(isPartOfMulti ? "Open (\(count) items)" : (isNestedArchive ? "Peek Inside Archive" : "Open")) {
+            if !viewModel.selectedNodeIDs.contains(node.id) {
+                viewModel.selectNode(node)
+            }
             viewModel.openSelected()
         }
 
         if node.url != nil {
-            Button("Reveal in Finder") {
+            Button(isPartOfMulti ? "Reveal \(count) Items in Finder" : "Reveal in Finder") {
+                if !viewModel.selectedNodeIDs.contains(node.id) {
+                    viewModel.selectNode(node)
+                }
                 viewModel.revealInFinder(node)
             }
-        } else if !node.isDirectory {
-            Button("Extract File…") {
-                viewModel.extractSingleFile(node)
+        } else if !node.isDirectory || isPartOfMulti {
+            Button(isPartOfMulti ? "Extract \(count) Files…" : "Extract File…") {
+                if !viewModel.selectedNodeIDs.contains(node.id) {
+                    viewModel.selectNode(node)
+                }
+                viewModel.extractSelectedFiles(node)
             }
         }
 
         Divider()
 
-        Button("Copy Path") {
-            viewModel.selectNode(node)
+        Button(isPartOfMulti ? "Copy \(count) Paths" : "Copy Path") {
+            if !viewModel.selectedNodeIDs.contains(node.id) {
+                viewModel.selectNode(node)
+            }
             viewModel.copySelectedToClipboard()
         }
 

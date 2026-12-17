@@ -1,11 +1,12 @@
 import AppKit
 import Carbon.HIToolbox
 import PeekCore
+import Quartz
 import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     private var statusItem: NSStatusItem?
     private var peekPanel: PeekPanel?
     private var settingsWindow: NSWindow?
@@ -13,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var spacebarManager: SpacebarOverrideManager?
     private var finderObserver: FinderSelectionObserver?
     private var previousApplication: NSRunningApplication?
+    private var quickLookPreviewURLs: [URL] = []
 
     private let viewModel = PeekViewModel()
     private let settings = AppSettings.shared
@@ -212,13 +214,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let panel = PeekPanel(rootView: rootView)
         panel.delegate = self
         panel.onEscapePressed = { [weak self] in
-            self?.closePanel()
+            self?.handleEscapePressed()
         }
         panel.onArrowUp = { [weak self] in
-            self?.viewModel.moveSelection(delta: -1)
+            self?.viewModel.moveSelection(delta: -1, extendSelection: false)
         }
         panel.onArrowDown = { [weak self] in
-            self?.viewModel.moveSelection(delta: 1)
+            self?.viewModel.moveSelection(delta: 1, extendSelection: false)
+        }
+        panel.onShiftArrowUp = { [weak self] in
+            self?.viewModel.moveSelection(delta: -1, extendSelection: true)
+        }
+        panel.onShiftArrowDown = { [weak self] in
+            self?.viewModel.moveSelection(delta: 1, extendSelection: true)
+        }
+        panel.onSelectAll = { [weak self] in
+            self?.viewModel.selectAll()
         }
         panel.onArrowLeft = { [weak self] in
             self?.viewModel.expandOrCollapseSelected(expand: false)
@@ -228,6 +239,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         panel.onReturnPressed = { [weak self] in
             self?.viewModel.openSelected()
+        }
+        panel.onSpacebarPressed = { [weak self] in
+            self?.toggleInnerQuickLook()
         }
         self.peekPanel = panel
     }
@@ -297,7 +311,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func handleEscapePressed() {
+        if QLPreviewPanel.sharedPreviewPanelExists(),
+           let qlPanel = QLPreviewPanel.shared(),
+           qlPanel.isVisible {
+            qlPanel.orderOut(nil)
+            return
+        }
+        if !viewModel.searchQuery.isEmpty || (peekPanel?.firstResponder is NSTextView) {
+            viewModel.searchQuery = ""
+            peekPanel?.makeFirstResponder(nil)
+            return
+        }
+        closePanel()
+    }
+
+    func toggleInnerQuickLook() {
+        if QLPreviewPanel.sharedPreviewPanelExists(),
+           let qlPanel = QLPreviewPanel.shared(),
+           qlPanel.isVisible {
+            qlPanel.orderOut(nil)
+            return
+        }
+
+        let targets = viewModel.selectedNodes
+        guard !targets.isEmpty, let sourceURL = viewModel.sourceURL else { return }
+
+        Task {
+            var urls: [URL] = []
+            for node in targets {
+                if let diskURL = node.url {
+                    urls.append(diskURL)
+                } else if !node.isDirectory,
+                          let tempURL = try? await PeekEngine.materializeFileURL(for: node, from: sourceURL) {
+                    urls.append(tempURL)
+                }
+            }
+            guard !urls.isEmpty else { return }
+            self.quickLookPreviewURLs = urls
+            if let qlPanel = QLPreviewPanel.shared() {
+                qlPanel.dataSource = self
+                qlPanel.delegate = self
+                qlPanel.reloadData()
+                qlPanel.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
+    // MARK: - QLPreviewPanelDataSource
+
+    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        MainActor.assumeIsolated { quickLookPreviewURLs.count }
+    }
+
+    nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        MainActor.assumeIsolated {
+            quickLookPreviewURLs[index] as NSURL
+        }
+    }
+
     func closePanel() {
+        if QLPreviewPanel.sharedPreviewPanelExists(),
+           let qlPanel = QLPreviewPanel.shared(),
+           qlPanel.isVisible {
+            qlPanel.orderOut(nil)
+        }
         finderObserver?.stop()
         peekPanel?.orderOut(nil)
         viewModel.isPinned = false
@@ -312,6 +390,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func handleWindowResignKey(_ notification: Notification) {
+        if QLPreviewPanel.sharedPreviewPanelExists(),
+           let qlPanel = QLPreviewPanel.shared(),
+           qlPanel.isVisible {
+            return
+        }
         guard let window = notification.object as? NSWindow,
               window === peekPanel,
               !viewModel.isPinned else {

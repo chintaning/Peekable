@@ -6,9 +6,13 @@ final class PeekPanel: NSPanel {
     var onEscapePressed: (() -> Void)?
     var onArrowUp: (() -> Void)?
     var onArrowDown: (() -> Void)?
+    var onShiftArrowUp: (() -> Void)?
+    var onShiftArrowDown: (() -> Void)?
     var onArrowLeft: (() -> Void)?
     var onArrowRight: (() -> Void)?
     var onReturnPressed: (() -> Void)?
+    var onSpacebarPressed: (() -> Void)?
+    var onSelectAll: (() -> Void)?
 
     init<Content: View>(rootView: Content) {
         super.init(
@@ -76,7 +80,7 @@ final class PeekPanel: NSPanel {
 
             // Let the search TextField handle typing and cursor left/right when focused.
             let isEditingText = firstResponder is NSTextView
-            let mods = event.modifierFlags.intersection([.command, .option, .control])
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
 
             if mods.isEmpty {
                 switch event.keyCode {
@@ -95,9 +99,26 @@ final class PeekPanel: NSPanel {
                 case 36: // Return
                     onReturnPressed?()
                     return
+                case 49 where !isEditingText: // Spacebar
+                    onSpacebarPressed?()
+                    return
                 default:
                     break
                 }
+            } else if mods == .shift {
+                switch event.keyCode {
+                case 126: // Shift + Up Arrow
+                    onShiftArrowUp?()
+                    return
+                case 125: // Shift + Down Arrow
+                    onShiftArrowDown?()
+                    return
+                default:
+                    break
+                }
+            } else if mods == .command && event.keyCode == 0 && !isEditingText { // Cmd + A
+                onSelectAll?()
+                return
             }
         }
 

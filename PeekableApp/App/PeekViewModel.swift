@@ -10,6 +10,7 @@ final class PeekViewModel: ObservableObject {
     @Published var summary: PeekSummary?
     @Published var filteredNodes: [TreeNode] = []
     @Published var selectedNodeID: String?
+    @Published var selectedNodeIDs: Set<String> = []
     @Published var expandedIDs: Set<String> = []
     @Published var searchQuery: String = "" {
         didSet { handleSearchQueryChanged() }
@@ -33,6 +34,7 @@ final class PeekViewModel: ObservableObject {
     private var sizeTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var nodeLookup: [String: TreeNode] = [:]
+    private var selectionAnchorID: String?
 
     var canGoBack: Bool {
         !navigationStack.isEmpty
@@ -67,6 +69,8 @@ final class PeekViewModel: ObservableObject {
         searchQuery = ""
         expandedIDs = []
         selectedNodeID = nil
+        selectedNodeIDs = []
+        selectionAnchorID = nil
 
         loadTask = Task {
             do {
@@ -112,6 +116,8 @@ final class PeekViewModel: ObservableObject {
         summary = nil
         filteredNodes = []
         selectedNodeID = nil
+        selectedNodeIDs = []
+        selectionAnchorID = nil
         errorMessage = nil
         isLoading = false
         finderPermissionDenied = permissionDenied
@@ -119,11 +125,64 @@ final class PeekViewModel: ObservableObject {
 
     func selectNode(_ node: TreeNode?) {
         selectedNodeID = node?.id
+        if let id = node?.id {
+            selectedNodeIDs = [id]
+            selectionAnchorID = id
+        } else {
+            selectedNodeIDs = []
+            selectionAnchorID = nil
+        }
+    }
+
+    func handleRowClick(_ node: TreeNode, modifiers: NSEvent.ModifierFlags) {
+        if modifiers.contains(.command) {
+            if selectedNodeIDs.contains(node.id) {
+                selectedNodeIDs.remove(node.id)
+                if selectedNodeID == node.id {
+                    selectedNodeID = selectedNodeIDs.first
+                }
+            } else {
+                selectedNodeIDs.insert(node.id)
+                selectedNodeID = node.id
+            }
+            selectionAnchorID = node.id
+        } else if modifiers.contains(.shift) {
+            let visible = visibleFlattenedNodes()
+            let anchorID = selectionAnchorID ?? selectedNodeID ?? node.id
+            if let startIdx = visible.firstIndex(where: { $0.id == anchorID }),
+               let endIdx = visible.firstIndex(where: { $0.id == node.id }) {
+                let range = min(startIdx, endIdx)...max(startIdx, endIdx)
+                selectedNodeIDs = Set(visible[range].map(\.id))
+                selectedNodeID = node.id
+            } else {
+                selectNode(node)
+            }
+        } else {
+            selectNode(node)
+        }
+    }
+
+    func selectAll() {
+        let visible = visibleFlattenedNodes()
+        guard !visible.isEmpty else { return }
+        selectedNodeIDs = Set(visible.map(\.id))
+        if selectedNodeID == nil {
+            selectedNodeID = visible.first?.id
+        }
+        selectionAnchorID = visible.first?.id
     }
 
     var selectedNode: TreeNode? {
         guard let id = selectedNodeID else { return nil }
         return nodeLookup[id]
+    }
+
+    var selectedNodes: [TreeNode] {
+        let visible = visibleFlattenedNodes()
+        let ordered = visible.filter { selectedNodeIDs.contains($0.id) }
+        if !ordered.isEmpty { return ordered }
+        if let single = selectedNode { return [single] }
+        return []
     }
 
     /// Flattened list of currently visible nodes in tree order for keyboard navigation.
@@ -141,7 +200,7 @@ final class PeekViewModel: ObservableObject {
         return result
     }
 
-    func moveSelection(delta: Int) {
+    func moveSelection(delta: Int, extendSelection: Bool = false) {
         let visible = visibleFlattenedNodes()
         guard !visible.isEmpty else { return }
         guard let currentID = selectedNodeID,
@@ -150,7 +209,21 @@ final class PeekViewModel: ObservableObject {
             return
         }
         let nextIdx = max(0, min(visible.count - 1, idx + delta))
-        selectNode(visible[nextIdx])
+        let nextNode = visible[nextIdx]
+
+        if extendSelection {
+            let anchorID = selectionAnchorID ?? currentID
+            selectionAnchorID = anchorID
+            if let anchorIdx = visible.firstIndex(where: { $0.id == anchorID }) {
+                let range = min(anchorIdx, nextIdx)...max(anchorIdx, nextIdx)
+                selectedNodeIDs = Set(visible[range].map(\.id))
+                selectedNodeID = nextNode.id
+            } else {
+                selectNode(nextNode)
+            }
+        } else {
+            selectNode(nextNode)
+        }
     }
 
     func expandOrCollapseSelected(expand: Bool) {
@@ -211,33 +284,37 @@ final class PeekViewModel: ObservableObject {
     }
 
     func openSelected() {
-        guard let node = selectedNode, let sourceURL else {
+        let targets = selectedNodes
+        guard !targets.isEmpty, let sourceURL else {
             openRootSource()
             return
         }
 
-        // If it's a nested archive inside the current folder or archive, peek into it!
-        if !node.isDirectory && ArchiveFormat.detect(filename: node.name) != nil {
-            openNestedArchive(node)
+        // Single nested archive: peek into it inline
+        if targets.count == 1, let only = targets.first,
+           !only.isDirectory && ArchiveFormat.detect(filename: only.name) != nil {
+            openNestedArchive(only)
             return
         }
 
-        if let diskURL = node.url {
-            if node.isDirectory {
-                NSWorkspace.shared.activateFileViewerSelecting([diskURL])
-            } else {
+        let diskDirs = targets.compactMap { $0.isDirectory ? $0.url : nil }
+        if !diskDirs.isEmpty && diskDirs.count == targets.count {
+            NSWorkspace.shared.activateFileViewerSelecting(diskDirs)
+            return
+        }
+
+        for node in targets where !node.isDirectory {
+            if let diskURL = node.url {
                 NSWorkspace.shared.open(diskURL)
-            }
-            return
-        }
-
-        guard !node.isDirectory else { return }
-        Task {
-            do {
-                let tempURL = try await PeekEngine.materializeFileURL(for: node, from: sourceURL)
-                NSWorkspace.shared.open(tempURL)
-            } catch {
-                showToast("Could not open \(node.name): \(error.localizedDescription)")
+            } else {
+                Task {
+                    do {
+                        let tempURL = try await PeekEngine.materializeFileURL(for: node, from: sourceURL)
+                        NSWorkspace.shared.open(tempURL)
+                    } catch {
+                        showToast("Could not open \(node.name): \(error.localizedDescription)")
+                    }
+                }
             }
         }
     }
@@ -264,7 +341,11 @@ final class PeekViewModel: ObservableObject {
     }
 
     func revealInFinder(_ node: TreeNode? = nil) {
-        if let diskURL = node?.url {
+        let targets = selectedNodes
+        let diskURLs = targets.compactMap(\.url)
+        if !diskURLs.isEmpty {
+            NSWorkspace.shared.activateFileViewerSelecting(diskURLs)
+        } else if let diskURL = node?.url {
             NSWorkspace.shared.activateFileViewerSelecting([diskURL])
         } else if let sourceURL {
             NSWorkspace.shared.activateFileViewerSelecting([sourceURL])
@@ -296,19 +377,45 @@ final class PeekViewModel: ObservableObject {
         NSWorkspace.shared.open([targetDir], withApplicationAt: terminalURL, configuration: config)
     }
 
-    func extractSingleFile(_ node: TreeNode) {
-        guard let sourceURL, !node.isDirectory else { return }
-        let savePanel = NSSavePanel()
-        savePanel.nameFieldStringValue = node.name
-        if savePanel.runModal() == .OK, let destURL = savePanel.url {
-            Task {
-                do {
-                    let data = try await PeekEngine.extractData(for: node, from: sourceURL)
-                    try data.write(to: destURL, options: .atomic)
-                    self.showToast("Saved \(destURL.lastPathComponent)")
-                } catch {
-                    self.showToast("Save failed: \(error.localizedDescription)")
+    func extractSelectedFiles(_ fallbackNode: TreeNode) {
+        let files = selectedNodes.filter { !$0.isDirectory }
+        let targets = files.isEmpty ? (fallbackNode.isDirectory ? [] : [fallbackNode]) : files
+        guard let sourceURL, !targets.isEmpty else { return }
+
+        if targets.count == 1, let single = targets.first {
+            let savePanel = NSSavePanel()
+            savePanel.nameFieldStringValue = single.name
+            if savePanel.runModal() == .OK, let destURL = savePanel.url {
+                Task {
+                    do {
+                        let data = try await PeekEngine.extractData(for: single, from: sourceURL)
+                        try data.write(to: destURL, options: .atomic)
+                        self.showToast("Saved \(destURL.lastPathComponent)")
+                    } catch {
+                        self.showToast("Save failed: \(error.localizedDescription)")
+                    }
                 }
+            }
+            return
+        }
+
+        let openPanel = NSOpenPanel()
+        openPanel.canChooseFiles = false
+        openPanel.canChooseDirectories = true
+        openPanel.canCreateDirectories = true
+        openPanel.prompt = "Extract Here"
+        if openPanel.runModal() == .OK, let folderURL = openPanel.url {
+            Task {
+                var savedCount = 0
+                for item in targets {
+                    if let data = try? await PeekEngine.extractData(for: item, from: sourceURL) {
+                        let dest = folderURL.appendingPathComponent(item.name)
+                        if (try? data.write(to: dest, options: .atomic)) != nil {
+                            savedCount += 1
+                        }
+                    }
+                }
+                self.showToast("Extracted \(savedCount) files to \(folderURL.lastPathComponent)")
             }
         }
     }
@@ -317,14 +424,17 @@ final class PeekViewModel: ObservableObject {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
 
-        if let node = selectedNode {
-            if let diskURL = node.url {
-                pasteboard.writeObjects([diskURL as NSURL])
-                pasteboard.setString(diskURL.path, forType: .string)
-                showToast("Copied path: \(node.name)")
+        let targets = selectedNodes
+        if !targets.isEmpty {
+            let diskURLs = targets.compactMap(\.url)
+            if !diskURLs.isEmpty {
+                pasteboard.writeObjects(diskURLs.map { $0 as NSURL })
+                pasteboard.setString(diskURLs.map(\.path).joined(separator: "\n"), forType: .string)
+                showToast(diskURLs.count == 1 ? "Copied path: \(targets[0].name)" : "Copied \(diskURLs.count) paths")
             } else {
-                pasteboard.setString(node.relativePath, forType: .string)
-                showToast("Copied archive path: \(node.relativePath)")
+                let relPaths = targets.map(\.relativePath).joined(separator: "\n")
+                pasteboard.setString(relPaths, forType: .string)
+                showToast(targets.count == 1 ? "Copied archive path: \(targets[0].relativePath)" : "Copied \(targets.count) archive paths")
             }
         } else if let sourceURL {
             pasteboard.writeObjects([sourceURL as NSURL])
