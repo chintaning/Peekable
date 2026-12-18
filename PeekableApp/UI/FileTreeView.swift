@@ -125,10 +125,7 @@ private struct TreeRowHierarchy: View {
             showSizeBar: viewModel.showSizeBars,
             isSelected: viewModel.selectedNodeIDs.contains(node.id),
             isExpanded: isExpanded,
-            onSelect: {
-                let mods = NSApp.currentEvent?.modifierFlags ?? []
-                viewModel.handleRowClick(node, modifiers: mods)
-            },
+            viewModel: viewModel,
             onToggleExpand: {
                 viewModel.toggleExpanded(node)
             },
@@ -138,9 +135,6 @@ private struct TreeRowHierarchy: View {
                 } else {
                     viewModel.openSelected()
                 }
-            },
-            dragProvider: {
-                makeDragItemProvider(for: node)
             }
         )
         .contextMenu {
@@ -158,36 +152,6 @@ private struct TreeRowHierarchy: View {
                 )
             }
         }
-    }
-
-    private func makeDragItemProvider(for node: TreeNode) -> NSItemProvider {
-        if let diskURL = node.url {
-            return NSItemProvider(object: diskURL as NSURL)
-        }
-
-        let provider = NSItemProvider()
-        guard let sourceURL = viewModel.sourceURL, !node.isDirectory else {
-            return provider
-        }
-
-        let typeID = node.contentType?.identifier ?? UTType.data.identifier
-        provider.suggestedName = node.name
-        provider.registerFileRepresentation(
-            forTypeIdentifier: typeID,
-            fileOptions: [],
-            visibility: .all
-        ) { completion in
-            Task {
-                do {
-                    let extractedURL = try await PeekEngine.materializeFileURL(for: node, from: sourceURL)
-                    completion(extractedURL, false, nil)
-                } catch {
-                    completion(nil, false, error)
-                }
-            }
-            return nil
-        }
-        return provider
     }
 
     @ViewBuilder
@@ -244,10 +208,9 @@ private struct TreeRowView: View {
     let showSizeBar: Bool
     let isSelected: Bool
     let isExpanded: Bool
-    let onSelect: () -> Void
+    @ObservedObject var viewModel: PeekViewModel
     let onToggleExpand: () -> Void
     let onDoubleClick: () -> Void
-    let dragProvider: () -> NSItemProvider
 
     private var sizeFraction: CGFloat {
         guard showSizeBar, maxSiblingSize > 0 else { return 0 }
@@ -330,17 +293,19 @@ private struct TreeRowView: View {
                 }
             }
         )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            let isDoubleClick = (NSApp.currentEvent?.clickCount ?? 1) >= 2
-            onSelect()
-            if isDoubleClick {
-                onDoubleClick()
-            }
-        }
-        .onDrag {
-            dragProvider()
-        }
+        .overlay(
+            MultiDragRowOverlay(
+                node: node,
+                chevronHitMaxX: node.isDirectory ? (14 + CGFloat(depth) * 16 + 16) : 0,
+                viewModel: viewModel,
+                onSingleOrDoubleClick: { modifiers, clickCount in
+                    viewModel.handleRowClick(node, modifiers: modifiers)
+                    if clickCount >= 2 {
+                        onDoubleClick()
+                    }
+                }
+            )
+        )
     }
 
     private func iconForNode(_ node: TreeNode) -> NSImage {

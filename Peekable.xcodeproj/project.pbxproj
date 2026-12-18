@@ -28,6 +28,7 @@
 		BE56D8A1D08949D4859BE989 /* PeekPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F94E1886C40BA1EB3A48F1E4 /* PeekPanel.swift */; };
 		DFC72F1BED68CB20E9E491A0 /* PeekPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9110B184DCA39502F781B0A1 /* PeekPanelView.swift */; };
 		DCDC9CB416C90DFC8FBF1606 /* FileTreeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 821BE0E58E6AB3FC9824952B /* FileTreeView.swift */; };
+		BD6C7BC60E1837F873A14777 /* MultiDragRowOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA9FBDEB7CE40FC3484AAD40 /* MultiDragRowOverlay.swift */; };
 		BF70DF9525A71BBA59989D9A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B0CB14584BCE9C64361A5F2 /* SettingsView.swift */; };
 		DDB2A1215C5642C8692395FF /* PeekCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B531039D757B4A4A64F6D1B5 /* PeekCoreTests.swift */; };
 		17805F26780E4F46C8D03A81 /* libz.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 73C933F34A4F8AB78B5750E4 /* libz.tbd */; };
@@ -90,6 +91,7 @@
 		F94E1886C40BA1EB3A48F1E4 /* PeekPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PeekPanel.swift"; path = "PeekableApp/UI/PeekPanel.swift"; sourceTree = "<group>"; };
 		9110B184DCA39502F781B0A1 /* PeekPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PeekPanelView.swift"; path = "PeekableApp/UI/PeekPanelView.swift"; sourceTree = "<group>"; };
 		821BE0E58E6AB3FC9824952B /* FileTreeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FileTreeView.swift"; path = "PeekableApp/UI/FileTreeView.swift"; sourceTree = "<group>"; };
+		CA9FBDEB7CE40FC3484AAD40 /* MultiDragRowOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MultiDragRowOverlay.swift"; path = "PeekableApp/UI/MultiDragRowOverlay.swift"; sourceTree = "<group>"; };
 		4B0CB14584BCE9C64361A5F2 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsView.swift"; path = "PeekableApp/UI/SettingsView.swift"; sourceTree = "<group>"; };
 		B531039D757B4A4A64F6D1B5 /* PeekCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PeekCoreTests.swift"; path = "PeekCoreTests/PeekCoreTests.swift"; sourceTree = "<group>"; };
 		4D9D3339AB1917BE7AF76276 /* PeekCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = PeekCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -171,6 +173,7 @@
 				F94E1886C40BA1EB3A48F1E4 /* PeekPanel.swift */,
 				9110B184DCA39502F781B0A1 /* PeekPanelView.swift */,
 				821BE0E58E6AB3FC9824952B /* FileTreeView.swift */,
+				CA9FBDEB7CE40FC3484AAD40 /* MultiDragRowOverlay.swift */,
 				4B0CB14584BCE9C64361A5F2 /* SettingsView.swift */,
 				185E4B3D00122287C06829AA /* Info.plist */,
 				C85FEB1C61E823139614A1CB /* Peekable.entitlements */,
@@ -334,6 +337,7 @@
 				BE56D8A1D08949D4859BE989 /* PeekPanel.swift in Sources */,
 				DFC72F1BED68CB20E9E491A0 /* PeekPanelView.swift in Sources */,
 				DCDC9CB416C90DFC8FBF1606 /* FileTreeView.swift in Sources */,
+				BD6C7BC60E1837F873A14777 /* MultiDragRowOverlay.swift in Sources */,
 				BF70DF9525A71BBA59989D9A /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
