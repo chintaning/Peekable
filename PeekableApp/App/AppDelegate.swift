@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Combine
 import PeekCore
 import Quartz
 import SwiftUI
@@ -18,11 +19,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, QLPr
 
     private let viewModel = PeekViewModel()
     private let settings = AppSettings.shared
+    private var updateCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
         prewarmPanel()
         setupHotkey()
+
+        updateCancellable = AppUpdater.shared.$state
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.statusItem?.menu = self.buildStatusMenu()
+            }
+
+        if settings.autoCheckUpdates {
+            AppUpdater.shared.checkForUpdates(silent: true)
+        }
 
         NotificationCenter.default.addObserver(
             self,
@@ -118,6 +131,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, QLPr
         )
         settingsItem.target = self
         menu.addItem(settingsItem)
+
+        let updateTitle: String
+        if case .available(let release) = AppUpdater.shared.state {
+            updateTitle = "Update Available (v\(release.version))…"
+        } else {
+            updateTitle = "Check for Updates…"
+        }
+        let updateItem = NSMenuItem(
+            title: updateTitle,
+            action: #selector(checkForUpdatesFromMenu),
+            keyEquivalent: ""
+        )
+        updateItem.target = self
+        menu.addItem(updateItem)
 
         menu.addItem(.separator())
 
@@ -419,6 +446,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, QLPr
         if panel.runModal() == .OK, let url = panel.url {
             showPanel(with: url)
         }
+    }
+
+    @objc private func checkForUpdatesFromMenu() {
+        openSettings()
+        if case .available = AppUpdater.shared.state {
+            return
+        }
+        AppUpdater.shared.checkForUpdates(silent: false)
     }
 
     @objc private func openSettings() {

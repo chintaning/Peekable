@@ -15,6 +15,7 @@ final class AppSettings: ObservableObject {
         static let overrideSpacebarInFinder = "overrideSpacebarInFinder"
         static let liveFinderSync = "liveFinderSync"
         static let showSizeBars = "showSizeBars"
+        static let autoCheckUpdates = "autoCheckUpdates"
     }
 
     @Published var showHiddenByDefault: Bool {
@@ -57,6 +58,10 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(showSizeBars, forKey: Keys.showSizeBars) }
     }
 
+    @Published var autoCheckUpdates: Bool {
+        didSet { UserDefaults.standard.set(autoCheckUpdates, forKey: Keys.autoCheckUpdates) }
+    }
+
     @Published var launchAtLoginError: String?
 
     var onHotkeyChanged: (() -> Void)?
@@ -74,6 +79,7 @@ final class AppSettings: ObservableObject {
         self.overrideSpacebarInFinder = defaults.bool(forKey: Keys.overrideSpacebarInFinder)
         self.liveFinderSync = defaults.object(forKey: Keys.liveFinderSync) as? Bool ?? true
         self.showSizeBars = defaults.object(forKey: Keys.showSizeBars) as? Bool ?? true
+        self.autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
     }
 
     func setHotkey(keyCode: UInt32, modifiers: UInt32) {

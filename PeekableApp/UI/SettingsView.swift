@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
+    @ObservedObject var updater = AppUpdater.shared
     @State private var isRecordingHotkey = false
     @State private var accessibilityGranted = SpacebarOverrideManager.isAccessibilityGranted
 
@@ -72,9 +73,37 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Section("Updates") {
+                Toggle("Check for updates automatically", isOn: $settings.autoCheckUpdates)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Current Version: v\(updater.currentVersion)")
+                            .font(.system(size: 12, weight: .medium))
+                        updateStatusSubtitle
+                    }
+
+                    Spacer()
+
+                    updateActionButton
+                }
+
+                if case .downloading(let progress) = updater.state {
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                }
+
+                if case .available(let release) = updater.state, !release.releaseNotes.isEmpty {
+                    Text(release.releaseNotes)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                }
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 380)
+        .frame(width: 440, height: 500)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshAccessibilityStatus()
         }
@@ -99,6 +128,60 @@ struct SettingsView: View {
             if granted && settings.overrideSpacebarInFinder {
                 settings.onSpacebarOverrideChanged?(true)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusSubtitle: some View {
+        switch updater.state {
+        case .idle:
+            Text("Settings and preferences are preserved when updating.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .checking:
+            Text("Checking GitHub Releases…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .upToDate(let v):
+            Text("Peekable v\(v) is up to date.")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .available(let release):
+            Text("Peekable v\(release.version) is available!")
+                .font(.caption)
+                .foregroundStyle(Color.accentColor)
+        case .downloading(let progress):
+            Text("Downloading \(Int(progress * 100))%…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .installing:
+            Text("Installing & relaunching…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .failed(let message):
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+    }
+
+    @ViewBuilder
+    private var updateActionButton: some View {
+        switch updater.state {
+        case .checking, .downloading, .installing:
+            ProgressView()
+                .controlSize(.small)
+        case .available(let release):
+            Button("Install & Relaunch") {
+                updater.installUpdate(release)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        default:
+            Button("Check for Updates") {
+                updater.checkForUpdates(silent: false)
+            }
+            .controlSize(.small)
         }
     }
 }
