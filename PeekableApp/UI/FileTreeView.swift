@@ -32,11 +32,9 @@ struct FileTreeView: View {
                         }
                         .padding(.vertical, 4)
                     }
-                    .onChange(of: viewModel.selectedNodeID) { _, newID in
-                        if let newID {
-                            withAnimation(.easeOut(duration: 0.12)) {
-                                proxy.scrollTo(newID, anchor: .center)
-                            }
+                    .onChange(of: viewModel.keyboardScrollTrigger) { _, _ in
+                        if let id = viewModel.selectedNodeID {
+                            proxy.scrollTo(id)
                         }
                     }
                 }
@@ -208,7 +206,7 @@ private struct TreeRowView: View {
     let showSizeBar: Bool
     let isSelected: Bool
     let isExpanded: Bool
-    @ObservedObject var viewModel: PeekViewModel
+    let viewModel: PeekViewModel
     let onToggleExpand: () -> Void
     let onDoubleClick: () -> Void
 
@@ -281,10 +279,8 @@ private struct TreeRowView: View {
                     Color.white.opacity(0.025)
                 }
                 if sizeFraction > 0 && !isSelected {
-                    GeometryReader { geo in
-                        Color.white.opacity(0.045)
-                            .frame(width: geo.size.width * sizeFraction)
-                    }
+                    Color.white.opacity(0.045)
+                        .scaleEffect(x: sizeFraction, y: 1.0, anchor: .leading)
                 }
                 if isSelected {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -312,9 +308,16 @@ private struct TreeRowView: View {
         IconCache.shared.icon(for: node)
     }
 
+    private static let dateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateStyle = .medium
+        df.timeStyle = .short
+        return df
+    }()
+
     private func formattedDate(_ date: Date?) -> String {
         guard let date else { return "--" }
-        return date.formatted(date: .abbreviated, time: .shortened)
+        return Self.dateFormatter.string(from: date)
     }
 }
 

@@ -1,6 +1,7 @@
-# macOS / Xcode
+# macOS / Xcode / Tooling
 .DS_Store
 .build/
+.gemini/
 DerivedData/
 *.xcuserstate
 xcuserdata/

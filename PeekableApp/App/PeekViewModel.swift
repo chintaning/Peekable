@@ -11,6 +11,7 @@ final class PeekViewModel: ObservableObject {
     @Published var filteredNodes: [TreeNode] = []
     @Published var selectedNodeID: String?
     @Published var selectedNodeIDs: Set<String> = []
+    @Published var keyboardScrollTrigger: Int = 0
     @Published var expandedIDs: Set<String> = []
     @Published var searchQuery: String = "" {
         didSet { handleSearchQueryChanged() }
@@ -224,6 +225,7 @@ final class PeekViewModel: ObservableObject {
         } else {
             selectNode(nextNode)
         }
+        keyboardScrollTrigger &+= 1
     }
 
     func expandOrCollapseSelected(expand: Bool) {

@@ -7,6 +7,7 @@ struct SettingsView: View {
     @ObservedObject var updater = AppUpdater.shared
     @State private var isRecordingHotkey = false
     @State private var accessibilityGranted = SpacebarOverrideManager.isAccessibilityGranted
+    @State private var automationGranted = FinderBridge.checkAutomationPermission()
 
     var body: some View {
         Form {
@@ -22,21 +23,54 @@ struct SettingsView: View {
                 Toggle("Show relative size bars in tree", isOn: $settings.showSizeBars)
             }
 
-            Section("Finder Integration") {
-                Toggle("Override Spacebar in Finder", isOn: $settings.overrideSpacebarInFinder)
-                Toggle("Live Finder selection sync", isOn: $settings.liveFinderSync)
+            Section("Permissions") {
+                HStack {
+                    Label("Automation (Finder)", systemImage: "command")
+                    Spacer()
+                    if automationGranted {
+                        Text("Granted")
+                            .foregroundStyle(.green)
+                    } else {
+                        Button("Grant Access…") {
+                            _ = FinderBridge.checkAutomationPermission()
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .font(.system(size: 13))
 
-                if (settings.overrideSpacebarInFinder || settings.liveFinderSync) && !accessibilityGranted {
-                    HStack {
-                        Text("Accessibility permission required")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        Spacer()
+                HStack {
+                    Label("Accessibility", systemImage: "accessibility")
+                    Spacer()
+                    if accessibilityGranted {
+                        Text("Granted")
+                            .foregroundStyle(.green)
+                    } else {
                         Button("Grant Access…") {
                             SpacebarOverrideManager.promptForAccessibility()
                         }
                         .controlSize(.small)
                     }
+                }
+                .font(.system(size: 13))
+                
+                Text("Automation is required for peeking Finder selections. Accessibility is required for Spacebar override and live sync.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+            }
+
+            Section("Finder Integration") {
+                Toggle("Override Spacebar in Finder", isOn: $settings.overrideSpacebarInFinder)
+                Toggle("Live Finder selection sync", isOn: $settings.liveFinderSync)
+
+                if (settings.overrideSpacebarInFinder || settings.liveFinderSync) && !accessibilityGranted {
+                    Text("Accessibility permission required for these features.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 } else {
                     Text("Spacebar opens Peekable for folders & archives while passing regular files through to Quick Look.")
                         .font(.caption)
@@ -105,12 +139,12 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 440, height: 500)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshAccessibilityStatus()
+            refreshPermissionStatus()
         }
         .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                refreshAccessibilityStatus()
+            while !Task.isCancelled && (!accessibilityGranted || !automationGranted) {
+                try? await Task.sleep(for: .seconds(2))
+                refreshPermissionStatus()
             }
         }
         .onDisappear {
@@ -121,12 +155,19 @@ struct SettingsView: View {
         }
     }
 
-    private func refreshAccessibilityStatus() {
-        let granted = SpacebarOverrideManager.isAccessibilityGranted
-        if granted != accessibilityGranted {
-            accessibilityGranted = granted
-            if granted && settings.overrideSpacebarInFinder {
+    private func refreshPermissionStatus() {
+        let axGranted = SpacebarOverrideManager.isAccessibilityGranted
+        if axGranted != accessibilityGranted {
+            accessibilityGranted = axGranted
+            if axGranted && settings.overrideSpacebarInFinder {
                 settings.onSpacebarOverrideChanged?(true)
+            }
+        }
+        
+        if !automationGranted {
+            let autoGranted = FinderBridge.checkAutomationPermission()
+            if autoGranted != automationGranted {
+                automationGranted = autoGranted
             }
         }
     }

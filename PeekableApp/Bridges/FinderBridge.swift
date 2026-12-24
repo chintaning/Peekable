@@ -11,13 +11,7 @@ enum FinderSelectionResult: Sendable {
 @MainActor
 enum FinderBridge {
     static func currentSelection(allowQuickLookHost: Bool = false) -> FinderSelectionResult {
-        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let isFinder = frontBundle == "com.apple.finder"
-        let isQuickLook = allowQuickLookHost && frontBundle == "com.apple.quicklook.QuickLookUIService"
-        guard isFinder || isQuickLook else {
-            return .empty
-        }
-
+        // Query Finder directly; SpacebarOverrideManager already gates on frontmost app when needed.
         let source = """
         tell application "Finder"
             set sel to selection
@@ -36,6 +30,7 @@ enum FinderBridge {
         let descriptor = script.executeAndReturnError(&errorInfo)
         if let errorInfo {
             let code = errorInfo[NSAppleScript.errorNumber] as? Int
+            // -1743: errAEEventNotAllowed (Automation permission)
             if code == -1743 {
                 return .permissionDenied
             }
@@ -46,5 +41,18 @@ enum FinderBridge {
             return .empty
         }
         return .selected(URL(fileURLWithPath: path))
+    }
+
+    /// Explicitly check if we have permission to automate Finder.
+    static func checkAutomationPermission() -> Bool {
+        let source = "tell application \"Finder\" to get name"
+        guard let script = NSAppleScript(source: source) else { return false }
+        var errorInfo: NSDictionary?
+        _ = script.executeAndReturnError(&errorInfo)
+        if let errorInfo {
+            let code = errorInfo[NSAppleScript.errorNumber] as? Int
+            return code != -1743
+        }
+        return true
     }
 }

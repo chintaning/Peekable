@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 struct MultiDragRowOverlay: NSViewRepresentable {
     let node: TreeNode
     let chevronHitMaxX: CGFloat
-    @ObservedObject var viewModel: PeekViewModel
+    let viewModel: PeekViewModel
     let onSingleOrDoubleClick: (NSEvent.ModifierFlags, Int) -> Void
 
     func makeNSView(context: Context) -> MultiDragOverlayNSView {
@@ -153,6 +153,7 @@ final class MultiDragOverlayNSView: NSView {
     private var didStartDrag = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
@@ -165,6 +166,13 @@ final class MultiDragOverlayNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         mouseDownEvent = event
         didStartDrag = false
+
+        let mods = event.modifierFlags.intersection([.command, .shift])
+        if mods.isEmpty,
+           let coordinator,
+           !coordinator.viewModel.selectedNodeIDs.contains(coordinator.node.id) {
+            coordinator.viewModel.handleRowClick(coordinator.node, modifiers: [])
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
